@@ -159,6 +159,47 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue((expected_out / "0001_Unknown").is_dir())
         self.assertEqual(len(list((expected_out / "0001_Unknown").iterdir())), 2)
 
+    def test_downscale_and_single_decode_engine(self) -> None:
+        from backend.engine import _downscale_for_inference
+        from backend.db import get_conn, utc_now
+
+        big = Image.new("RGB", (2560, 1280), (10, 20, 30))
+        small, sx, sy = _downscale_for_inference(big, max_side=1280)
+        self.assertEqual(small.size, (1280, 640))
+        self.assertAlmostEqual(sx, 2.0)
+        self.assertAlmostEqual(sy, 2.0)
+
+        calls = {"detect_image": 0, "detect_path": 0}
+
+        class SingleDecodeEngine:
+            name = "fake:single"
+
+            def detect_image(self, img):
+                calls["detect_image"] += 1
+                return [DetectedFace((10, 10, 100, 100), 0.99, self.emb)]
+
+            def detect_path(self, path):
+                calls["detect_path"] += 1
+                return [], 0, 0
+
+            def detect_bytes(self, data):
+                return []
+
+        eng = SingleDecodeEngine()
+        eng.emb = self.alice_1
+        folder_b = self.tmp / "b"
+        create_dummy_image(folder_b / "only.jpg", (50, 100, 150))
+        db_b = self.tmp / "b_data" / "facesorter.db"
+        init_db(db_b)
+        with get_conn(db_b) as conn:
+            conn.execute(
+                "INSERT INTO scan_jobs (id, source_dir, status, started_at) VALUES ('jb', ?, 'running', ?)",
+                (str(folder_b), utc_now()),
+            )
+        scan_directory(db_b, self.tmp / "b_data" / "thumbs", eng, folder_b, "jb")
+        self.assertEqual(calls["detect_image"], 1)
+        self.assertEqual(calls["detect_path"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

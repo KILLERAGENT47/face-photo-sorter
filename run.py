@@ -18,6 +18,9 @@ def run_folder_pipeline(
     output: Path | None = None,
     threshold: float = 0.45,
     mode: str = "symlink",
+    model: str = "buffalo_sc",
+    max_side: int = 1280,
+    min_det_score: float = 0.5,
     data_dir: Path | None = None,
     engine=None,
 ) -> dict:
@@ -38,7 +41,11 @@ def run_folder_pipeline(
             (job_id, str(src), utc_now()),
         )
 
-    face_engine = engine or InsightFaceEngine()
+    face_engine = engine or InsightFaceEngine(
+        model_name=model,
+        max_side=max_side,
+        min_det_score=min_det_score,
+    )
     scan_res = scan_directory(db_path, thumbs_dir, face_engine, src, job_id, threshold=threshold)
     export_res = export_sorted_folders(db_path, out, mode=mode)
     return {**scan_res, **export_res}
@@ -65,6 +72,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Place photos via symlink (default) or copy",
     )
     parser.add_argument(
+        "--model",
+        choices=("buffalo_sc", "buffalo_s", "buffalo_l"),
+        default="buffalo_sc",
+        help="InsightFace pack: buffalo_sc (lightest/fastest default), buffalo_s, or buffalo_l (highest accuracy)",
+    )
+    parser.add_argument(
+        "--max-side",
+        type=int,
+        default=1280,
+        help="Downscale images larger than this side before CPU detection (0 disables)",
+    )
+    parser.add_argument(
+        "--min-det-score",
+        type=float,
+        default=0.5,
+        help="Minimum face detection confidence to embed and cluster (default: 0.5)",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.45,
@@ -86,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
                 threshold=args.threshold,
                 mode=args.mode,
+                model=args.model,
+                max_side=args.max_side,
+                min_det_score=args.min_det_score,
             )
         except Exception as exc:
             print(f"Error: {exc}", file=sys.stderr)

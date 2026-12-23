@@ -48,20 +48,23 @@ def scan_directory(
     source_dir: Path,
     job_id: str,
     threshold: float = 0.45,
+    commit_every: int = 25,
 ) -> dict[str, Any]:
     source_resolved = source_dir.resolve()
     files = discover_images(source_resolved)
+    has_detect_image = callable(getattr(engine, "detect_image", None))
+
+    processed = 0
+    faces_found = 0
     with get_conn(db_path) as conn:
         set_setting(conn, "source_dir", str(source_resolved))
         conn.execute(
             "UPDATE scan_jobs SET total_files = ? WHERE id = ?", (len(files), job_id)
         )
+        conn.commit()
 
-    processed = 0
-    faces_found = 0
-    for img_path in files:
-        stat = img_path.stat()
-        with get_conn(db_path) as conn:
+        for img_path in files:
+            stat = img_path.stat()
             existing = conn.execute(
                 "SELECT id, size_bytes, mtime, status FROM photos WHERE path = ?",
                 (str(img_path),),
@@ -73,17 +76,27 @@ def scan_directory(
                 and existing["status"] in ("indexed", "no_face")
             ):
                 processed += 1
-                conn.execute(
-                    "UPDATE scan_jobs SET processed_files = ? WHERE id = ?",
-                    (processed, job_id),
-                )
+                if processed % commit_every == 0:
+                    conn.execute(
+                        "UPDATE scan_jobs SET processed_files = ?, faces_found = ? WHERE id = ?",
+                        (processed, faces_found, job_id),
+                    )
+                    conn.commit()
                 continue
 
-        now = utc_now()
-        try:
-            detected, width, height = engine.detect_path(img_path)
-            status = "indexed" if detected else "no_face"
-            with get_conn(db_path) as conn:
+            now = utc_now()
+            try:
+                img_for_crop = None
+                if has_detect_image:
+                    img_for_crop = load_rgb_image(img_path)
+                    width, height = img_for_crop.size
+                    detected = engine.detect_image(img_for_crop)
+                else:
+                    detected, width, height = engine.detect_path(img_path)
+                    if detected:
+                        img_for_crop = load_rgb_image(img_path)
+
+                status = "indexed" if detected else "no_face"
                 conn.execute(
                     "INSERT INTO photos (path, filename, size_bytes, mtime, width, height, status, error, indexed_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?) "
@@ -97,7 +110,6 @@ def scan_directory(
                     conn.execute("SELECT id FROM photos WHERE path = ?", (str(img_path),)).fetchone()["id"]
                 )
                 conn.execute("DELETE FROM faces WHERE photo_id = ?", (photo_id,))
-                img_for_crop = load_rgb_image(img_path) if detected else None
                 for face in detected:
                     emb = l2_normalize(face.embedding)
                     cur = conn.execute(
@@ -113,8 +125,7 @@ def scan_directory(
                             (str(thumb_path), face_id),
                         )
                     faces_found += 1
-        except Exception as exc:
-            with get_conn(db_path) as conn:
+            except Exception as exc:
                 conn.execute(
                     "INSERT INTO photos (path, filename, size_bytes, mtime, status, error, indexed_at) "
                     "VALUES (?, ?, ?, ?, 'error', ?, ?) "
@@ -122,18 +133,24 @@ def scan_directory(
                     (str(img_path), img_path.name, stat.st_size, stat.st_mtime, str(exc)[:300], now),
                 )
 
-        processed += 1
-        with get_conn(db_path) as conn:
-            conn.execute(
-                "UPDATE scan_jobs SET processed_files = ?, faces_found = ? WHERE id = ?",
-                (processed, faces_found, job_id),
-            )
+            processed += 1
+            if processed % commit_every == 0:
+                conn.execute(
+                    "UPDATE scan_jobs SET processed_files = ?, faces_found = ? WHERE id = ?",
+                    (processed, faces_found, job_id),
+                )
+                conn.commit()
+
+        conn.execute(
+            "UPDATE scan_jobs SET processed_files = ?, faces_found = ? WHERE id = ?",
+            (processed, faces_found, job_id),
+        )
 
     cluster_result = cluster_faces(db_path, similarity_threshold=threshold)
     with get_conn(db_path) as conn:
         conn.execute(
-            "UPDATE scan_jobs SET status = 'succeeded', processed_files = ?, finished_at = ? WHERE id = ?",
-            (processed, utc_now(), job_id),
+            "UPDATE scan_jobs SET status = 'succeeded', processed_files = ?, faces_found = ?, finished_at = ? WHERE id = ?",
+            (processed, faces_found, utc_now(), job_id),
         )
     return {"processed_files": processed, "faces_found": faces_found, **cluster_result}
 
@@ -354,7 +371,7 @@ def identify_face(
     top_k: int = 5,
     min_similarity: float = 0.35,
 ) -> dict[str, Any]:
-    """Detect face(s) in an uploaded image and find matching indexed people."""
+    """Detect face(s) in an uploaded image and find matching indexed people via vectorized cosine similarity."""
     detected = engine.detect_bytes(image_bytes)
     if not detected:
         return {"faces_detected": 0, "matches": []}
@@ -371,11 +388,14 @@ def identify_face(
         if not rows:
             return {"faces_detected": len(detected), "matches": []}
 
+        # Embeddings stored in DB are already L2-normalized float32; single matrix multiply computes all ratios
+        matrix = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
+        sims = matrix @ q_vec
+
         by_person: dict[int, dict[str, Any]] = {}
-        for r in rows:
+        for i, r in enumerate(rows):
             pid = int(r["person_id"])
-            vec = l2_normalize(np.frombuffer(r["embedding"], dtype=np.float32))
-            sim = float(np.dot(q_vec, vec))
+            sim = float(sims[i])
             entry = by_person.get(pid)
             if entry is None:
                 by_person[pid] = {
@@ -385,27 +405,31 @@ def identify_face(
                     "folder_name": str(r["folder_name"]),
                     "cover_face_id": r["cover_face_id"],
                     "best_similarity": sim,
-                    "vecs": [vec],
+                    "indices": [i],
                 }
             else:
-                entry["vecs"].append(vec)
+                entry["indices"].append(i)
                 if sim > entry["best_similarity"]:
                     entry["best_similarity"] = sim
 
-        scored: list[dict[str, Any]] = []
-        for pid, entry in by_person.items():
-            centroid = l2_normalize(np.mean(np.stack(entry["vecs"]), axis=0))
-            centroid_sim = float(np.dot(q_vec, centroid))
-            score = max(entry["best_similarity"], centroid_sim)
-            if score < min_similarity:
-                continue
+        candidates: list[tuple[float, dict[str, Any]]] = []
+        for entry in by_person.values():
+            centroid = l2_normalize(np.mean(matrix[entry["indices"]], axis=0))
+            score = max(entry["best_similarity"], float(np.dot(q_vec, centroid)))
+            if score >= min_similarity:
+                candidates.append((score, entry))
+
+        candidates.sort(key=lambda x: -x[0])
+        matches: list[dict[str, Any]] = []
+        for score, entry in candidates[:top_k]:
+            pid = entry["person_id"]
             photos = conn.execute(
                 "SELECT DISTINCT ph.id, ph.filename, ph.path, ph.width, ph.height "
                 "FROM photos ph JOIN faces f ON f.photo_id = ph.id "
                 "WHERE f.person_id = ? ORDER BY ph.id ASC",
                 (pid,),
             ).fetchall()
-            scored.append(
+            matches.append(
                 {
                     "person_id": pid,
                     "person_index": entry["person_index"],
@@ -429,5 +453,4 @@ def identify_face(
                 }
             )
 
-    scored.sort(key=lambda x: -x["similarity"])
-    return {"faces_detected": len(detected), "matches": scored[:top_k]}
+    return {"faces_detected": len(detected), "matches": matches}

@@ -30,7 +30,22 @@ python3 run.py
 ```
 Then open `http://127.0.0.1:8000` in your browser.
 
-> First scan downloads the InsightFace `buffalo_l` model weights (~280 MB) locally to `~/.insightface`.
+> First scan downloads the lightweight InsightFace `buffalo_sc` model weights locally to `~/.insightface`. Use `--model buffalo_l` (or `FACEINDEX_MODEL=buffalo_l`) when you want higher accuracy on side profiles or older photos.
+
+## Lightweight Model & Repo Comparison (Pros & Cons)
+| Option / Repo | What it does | Pros | Cons |
+| --- | --- | --- | --- |
+| [`insightface` `buffalo_sc`](https://github.com/deepinsight/insightface) (**default**) | SCRFD-500M detector + MobileFaceNet ArcFace recognizer | Tiny footprint, Detection+Recognition only (no gender/age/3D landmark overhead), runs directly in ONNX Runtime CPU, ~10× lighter than `buffalo_l` | Slightly lower recall on hard profile views, age gaps, and small/blurry faces (`IJB-C TAR@FAR=1e-4`: ~90–93% vs ~95–96%) |
+| [`insightface` `buffalo_l`](https://github.com/deepinsight/insightface) | SCRFD-10G detector + ResNet-50 ArcFace recognizer | Stronger matching ratio on profiles, lighting, and large galleries (`--model buffalo_l`) | ~10× heavier download and slower per-photo CPU inference |
+| [`ShiqiYu/YuNet`](https://github.com/ShiqiYu/YuNet) + SFace ([`opencv_zoo`](https://github.com/opencv/opencv_zoo)) | OpenCV DNN detector (~230 KB) + SFace recognizer (~37 MB) | Ultra-light pure CPU OpenCV pipeline, no PyTorch | Separate `.onnx` downloads needed, 128-d embeddings (incompatible with 512-d ArcFace DB), lower matching accuracy |
+| [`Ultra-Light-Fast-Generic-Face-Detector-1MB`](https://github.com/linzaer/ultra-light-fast-generic-face-detector-1mb) | ~1 MB FP32 (~300 KB INT8) face detector | ~90–109 MFLOPs at 320×240, great as a fast edge detector | Detection only (no landmarks, no face recognition embeddings), still needs a recognizer |
+
+## Efficiency Optimizations Built In
+- **Detection + Recognition only (`allowed_modules`)**: skips loading/running gender, age, and 3D landmark sub-models.
+- **Pre-resize (`--max-side 1280`)**: downscales huge camera photos before CPU detection and maps bounding boxes back to original resolution.
+- **Single-decode scan**: decodes each image once and reuses it for both inference and thumbnail cropping.
+- **Batched SQLite commits**: reuses one DB connection per scan and commits every 25 photos instead of 3–4 connections per photo.
+- **Vectorized matching ratio**: `identify_face` scores all stored L2-normalized embeddings with one NumPy matrix multiply (`matrix @ q_vec`) and fetches photo rows only for the top matches.
 
 ## Run Tests
 ```bash

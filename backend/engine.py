@@ -1,18 +1,27 @@
-"""Local InsightFace (SCRFD + ArcFace) detection and embedding engine."""
+"""Local InsightFace (SCRFD + ArcFace) detection and embedding engine.
+
+Defaults to the lightweight `buffalo_sc` pack with only detection and recognition
+modules loaded so unused gender/age/3D landmark networks never consume CPU or RAM.
+"""
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 from PIL import Image, ImageOps
 
+DEFAULT_MODEL = os.environ.get("FACEINDEX_MODEL", "buffalo_sc")
+ALLOWED_MODULES = ["detection", "recognition"]
+
 
 @dataclass(frozen=True)
 class DetectedFace:
-    bbox: tuple[int, int, int, int]  # (x1, y1, x2, y2)
+    bbox: tuple[int, int, int, int]  # (x1, y1, x2, y2) in original image coords
     det_score: float
     embedding: np.ndarray  # float32, L2-normalized
 
@@ -49,21 +58,41 @@ def save_face_thumbnail(
 
 def load_rgb_image(source: Path | bytes) -> Image.Image:
     if isinstance(source, Path):
-        img = Image.open(source)
-    else:
-        from io import BytesIO
+        with Image.open(source) as raw:
+            img = ImageOps.exif_transpose(raw).convert("RGB")
+        return img
+    with Image.open(BytesIO(source)) as raw:
+        return ImageOps.exif_transpose(raw).convert("RGB")
 
-        img = Image.open(BytesIO(source))
-    return ImageOps.exif_transpose(img).convert("RGB")
+
+def _downscale_for_inference(img: Image.Image, max_side: int) -> tuple[Image.Image, float, float]:
+    """Resize huge photos before CPU detection and return (resized_img, sx, sy)."""
+    w, h = img.size
+    longest = max(w, h)
+    if max_side <= 0 or longest <= max_side:
+        return img, 1.0, 1.0
+    scale = max_side / float(longest)
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    resized = img.resize((nw, nh), Image.Resampling.BILINEAR)
+    return resized, w / float(nw), h / float(nh)
 
 
 class InsightFaceEngine:
-    """Lazy-loading InsightFace CPU engine (no compiler or GPU required)."""
+    """Lazy-loading lightweight InsightFace CPU engine (no compiler or GPU required)."""
 
-    def __init__(self, model_name: str = "buffalo_l", det_size: tuple[int, int] = (640, 640)) -> None:
+    def __init__(
+        self,
+        model_name: str = DEFAULT_MODEL,
+        det_size: tuple[int, int] = (480, 480),
+        max_side: int = 1280,
+        min_det_score: float = 0.5,
+    ) -> None:
         self.name = f"insightface:{model_name}"
         self.model_name = model_name
         self.det_size = det_size
+        self.max_side = max_side
+        self.min_det_score = min_det_score
         self._app = None
         self._lock = threading.Lock()
 
@@ -74,37 +103,51 @@ class InsightFaceEngine:
             if self._app is None:
                 from insightface.app import FaceAnalysis
 
-                app = FaceAnalysis(name=self.model_name, providers=["CPUExecutionProvider"])
+                app = FaceAnalysis(
+                    name=self.model_name,
+                    allowed_modules=ALLOWED_MODULES,
+                    providers=["CPUExecutionProvider"],
+                )
                 app.prepare(ctx_id=-1, det_size=self.det_size)
                 self._app = app
         return self._app
 
-    def _detect_pil(self, img: Image.Image) -> list[DetectedFace]:
+    def detect_image(self, img: Image.Image) -> list[DetectedFace]:
+        """Run detection + embedding on an already-decoded RGB PIL image."""
         app = self._ensure_loaded()
-        rgb = np.asarray(img)
-        bgr = rgb[:, :, ::-1].copy()
+        orig_w, orig_h = img.size
+        inf_img, sx, sy = _downscale_for_inference(img, self.max_side)
+        rgb = np.asarray(inf_img)
+        bgr = rgb[:, :, ::-1]
         raw_faces = app.get(bgr)
         results: list[DetectedFace] = []
-        w, h = img.size
         for f in raw_faces:
+            score = float(f.det_score)
+            if score < self.min_det_score:
+                continue
             if getattr(f, "normed_embedding", None) is not None:
                 emb = l2_normalize(f.normed_embedding)
             elif getattr(f, "embedding", None) is not None:
                 emb = l2_normalize(f.embedding)
             else:
                 continue
-            bx1, by1, bx2, by2 = [int(round(v)) for v in f.bbox[:4]]
-            bbox = (max(0, bx1), max(0, by1), min(w, bx2), min(h, by2))
+            bx1, by1, bx2, by2 = f.bbox[:4]
+            bbox = (
+                max(0, int(round(bx1 * sx))),
+                max(0, int(round(by1 * sy))),
+                min(orig_w, int(round(bx2 * sx))),
+                min(orig_h, int(round(by2 * sy))),
+            )
             if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
                 continue
-            results.append(DetectedFace(bbox=bbox, det_score=float(f.det_score), embedding=emb))
+            results.append(DetectedFace(bbox=bbox, det_score=score, embedding=emb))
         return results
 
     def detect_path(self, image_path: Path) -> tuple[list[DetectedFace], int, int]:
         img = load_rgb_image(image_path)
         w, h = img.size
-        return self._detect_pil(img), w, h
+        return self.detect_image(img), w, h
 
     def detect_bytes(self, data: bytes) -> list[DetectedFace]:
         img = load_rgb_image(data)
-        return self._detect_pil(img)
+        return self.detect_image(img)

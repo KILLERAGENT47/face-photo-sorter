@@ -97,6 +97,8 @@ def create_app(
         return {
             "status": "ok",
             "engine": getattr(face_engine, "name", "custom"),
+            "max_side": getattr(face_engine, "max_side", None),
+            "min_det_score": getattr(face_engine, "min_det_score", None),
             "counts": {
                 "photos": photos,
                 "indexed": indexed,
