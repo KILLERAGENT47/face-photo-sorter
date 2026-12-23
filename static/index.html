@@ -1,0 +1,1044 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FaceIndex — Local photo sorter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f4f4f1;
+      --surface: #ffffff;
+      --surface-subtle: #eaeae5;
+      --ink: #18181a;
+      --ink-secondary: #525258;
+      --ink-muted: #76767e;
+      --line: rgba(24, 24, 26, 0.11);
+      --line-strong: rgba(24, 24, 26, 0.22);
+      --accent: #1f4b99;
+      --accent-hover: #183c7a;
+      --accent-soft: rgba(31, 75, 153, 0.08);
+      --ok: #1e6b47;
+      --err: #a62c2b;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 288px 1fr;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--line);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 4px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      border: 1.5px solid var(--ink);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-mark svg { width: 14px; height: 14px; stroke: var(--ink); }
+    .brand-name { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 11px; color: var(--ink-muted); font-family: var(--font-mono); }
+
+    .panel-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .group-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      padding: 0 2px;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; color: var(--ink-secondary); }
+
+    input[type="text"], input[type="search"], select {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+    }
+
+    input[type="text"] { font-family: var(--font-mono); font-size: 12px; }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: var(--surface);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .range-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease), border-color 140ms var(--ease), opacity 140ms var(--ease);
+    }
+
+    .btn:hover:not(:disabled) { background: var(--surface-subtle); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: var(--line);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+
+    .stat {
+      background: var(--surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .stat-label { font-size: 11px; color: var(--ink-muted); }
+    .stat-val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 500; }
+
+    .progress-box {
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .progress-bar {
+      height: 4px;
+      background: var(--surface-subtle);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: transform 200ms var(--ease);
+    }
+
+    .engine-meta {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+
+    /* Main Workspace */
+    .main {
+      padding: 24px 32px 48px;
+      max-width: 1400px;
+      width: 100%;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 24px;
+    }
+
+    .tabs { display: flex; align-items: center; gap: 4px; }
+
+    .tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .tab:hover { background: var(--surface-subtle); color: var(--ink); }
+    .tab[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--line);
+    }
+
+    .search-wrap { width: 240px; }
+
+    .notice {
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 13px;
+      display: none;
+    }
+    .notice.show { display: block; }
+    .notice.error { border-color: rgba(166, 44, 43, 0.35); color: var(--err); }
+    .notice.ok { border-color: rgba(30, 107, 71, 0.35); color: var(--ok); }
+
+    /* Contact sheet grid */
+    .people-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+      gap: 16px;
+    }
+
+    .person-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      cursor: pointer;
+      text-align: left;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 140ms var(--ease);
+    }
+
+    .person-card:hover { border-color: var(--line-strong); }
+    .person-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .face-frame {
+      aspect-ratio: 1 / 1;
+      background: var(--surface-subtle);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .face-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .index-tag {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      padding: 2px 6px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .person-meta {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .person-name { font-weight: 500; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .person-sub { font-size: 12px; color: var(--ink-muted); font-family: var(--font-mono); }
+
+    /* Person detail view */
+    .detail-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 20px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      margin-bottom: 20px;
+    }
+
+    .detail-id { display: flex; align-items: center; gap: 16px; }
+    .detail-avatar {
+      width: 64px;
+      height: 64px;
+      border-radius: var(--radius-sm);
+      object-fit: cover;
+      background: var(--surface-subtle);
+      border: 1px solid var(--line);
+    }
+
+    .detail-title { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+    .detail-path { font-size: 12px; color: var(--ink-muted); font-family: var(--font-mono); margin-top: 2px; word-break: break-all; }
+
+    .rename-form { display: flex; align-items: center; gap: 8px; }
+    .rename-form input { width: 200px; font-family: var(--font-sans); font-size: 13px; }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .photo-tile {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      text-align: left;
+    }
+
+    .photo-tile:hover { border-color: var(--line-strong); }
+    .photo-tile img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--surface-subtle); }
+    .photo-cap {
+      padding: 8px 10px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Identify Upload View */
+    .dropzone {
+      border: 1.5px dashed var(--line-strong);
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      padding: 40px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+    }
+
+    .dropzone:hover, .dropzone.drag {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone h2 { margin: 0; font-size: 16px; font-weight: 500; }
+    .dropzone p { margin: 0; font-size: 13px; color: var(--ink-secondary); max-width: 420px; }
+
+    .identify-layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 24px;
+      margin-top: 24px;
+      align-items: start;
+    }
+
+    .query-preview {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .query-preview img { width: 100%; border-radius: var(--radius-sm); object-fit: cover; max-height: 280px; background: var(--surface-subtle); }
+
+    .match-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .match-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .match-person { display: flex; align-items: center; gap: 12px; }
+    .match-score { font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: var(--accent); }
+
+    .empty-state {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 48px 24px;
+      text-align: center;
+      color: var(--ink-secondary);
+    }
+    .empty-state h3 { margin: 0 0 6px; font-size: 15px; color: var(--ink); font-weight: 500; }
+    .empty-state p { margin: 0; font-size: 13px; }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(24, 24, 26, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 32px;
+      z-index: 50;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 100%; max-height: 85vh; border-radius: var(--radius-sm); background: #000; }
+    .lightbox-close {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .lightbox-caption {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 6px 12px;
+      border-radius: 4px;
+    }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      .main { padding: 20px 16px 40px; }
+      .identify-layout { grid-template-columns: 1fr; }
+      .topbar { flex-direction: column; align-items: stretch; }
+      .search-wrap { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            <circle cx="9.5" cy="10" r="1"></circle>
+            <circle cx="14.5" cy="10" r="1"></circle>
+            <path d="M9 15c1.5 1 4.5 1 6 0"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">FaceIndex</div>
+          <div class="brand-sub">local archive</div>
+        </div>
+      </div>
+
+      <section class="panel-group">
+        <div class="group-title">Library folders</div>
+        <div class="field">
+          <label for="sourceDir">Photos folder</label>
+          <input id="sourceDir" type="text" placeholder="/home/user/Pictures" />
+        </div>
+        <div class="field">
+          <label for="outputDir">Sorted output folder</label>
+          <input id="outputDir" type="text" placeholder="/home/user/SortedByFace" />
+        </div>
+        <div class="field">
+          <label for="sortMode">Placement mode</label>
+          <select id="sortMode">
+            <option value="symlink">Reference links (symlink)</option>
+            <option value="copy">Copy original files</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="range-row">
+            <label for="threshold">Match threshold</label>
+            <span id="thresholdVal" class="mono">0.45</span>
+          </div>
+          <input id="threshold" type="range" min="0.25" max="0.80" step="0.01" value="0.45" />
+        </div>
+        <button id="scanBtn" class="btn btn-primary" type="button">Scan and sort</button>
+        <div class="btn-row">
+          <button id="reclusterBtn" class="btn" type="button">Re-cluster</button>
+          <button id="exportBtn" class="btn" type="button">Export folders</button>
+        </div>
+      </section>
+
+      <div id="scanProgress" class="progress-box hidden">
+        <div class="range-row">
+          <span id="scanLabel">Scanning photos</span>
+          <span id="scanCount" class="mono">0/0</span>
+        </div>
+        <div class="progress-bar"><div id="scanFill" class="progress-fill"></div></div>
+      </div>
+
+      <section class="panel-group">
+        <div class="group-title">Index counts</div>
+        <div class="stats-grid">
+          <div class="stat"><span class="stat-label">Photos</span><span id="statPhotos" class="stat-val">0</span></div>
+          <div class="stat"><span class="stat-label">Faces</span><span id="statFaces" class="stat-val">0</span></div>
+          <div class="stat"><span class="stat-label">People</span><span id="statPeople" class="stat-val">0</span></div>
+          <div class="stat"><span class="stat-label">No faces</span><span id="statNoFaces" class="stat-val">0</span></div>
+        </div>
+      </section>
+
+      <div class="engine-meta">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="engineName">connecting</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <nav class="tabs" role="tablist" aria-label="Views">
+          <button id="tabPeople" class="tab" role="tab" aria-selected="true" type="button">People folders</button>
+          <button id="tabIdentify" class="tab" role="tab" aria-selected="false" type="button">Find by face</button>
+          <button id="tabNoFaces" class="tab" role="tab" aria-selected="false" type="button">No faces</button>
+        </nav>
+        <div class="search-wrap" id="searchWrap">
+          <input id="searchInput" type="search" placeholder="Search name or index" />
+        </div>
+      </header>
+
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+      <!-- People Folders View -->
+      <section id="viewPeople">
+        <div id="peopleListView">
+          <div id="peopleGrid" class="people-grid"></div>
+          <div id="peopleEmpty" class="empty-state hidden">
+            <h3>No faces indexed yet</h3>
+            <p>Enter your PC photos folder in the sidebar and click Scan and sort to create numbered person folders.</p>
+          </div>
+        </div>
+
+        <div id="personDetailView" class="hidden">
+          <div style="margin-bottom: 12px;">
+            <button id="backToPeople" class="btn" type="button">Back to people folders</button>
+          </div>
+          <div class="detail-header">
+            <div class="detail-id">
+              <img id="detailAvatar" class="detail-avatar" alt="Person cover face" />
+              <div>
+                <h1 id="detailTitle" class="detail-title"></h1>
+                <div id="detailFolder" class="detail-path"></div>
+              </div>
+            </div>
+            <form id="renameForm" class="rename-form">
+              <input id="renameInput" type="text" placeholder="Assign name" maxlength="60" />
+              <button class="btn btn-primary" type="submit">Save name</button>
+            </form>
+          </div>
+          <div id="detailPhotos" class="photo-grid"></div>
+        </div>
+      </section>
+
+      <!-- Find by Face Upload View -->
+      <section id="viewIdentify" class="hidden">
+        <label id="dropzone" class="dropzone" for="queryFile">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <h2>Upload a photo to identify a face</h2>
+          <p>Drop a face image here or click to choose a file. Matches stay on this computer and show every photo inside that person's folder.</p>
+          <input id="queryFile" type="file" accept="image/*" class="hidden" />
+        </label>
+
+        <div id="identifyResults" class="identify-layout hidden">
+          <div class="query-preview">
+            <img id="queryPreviewImg" alt="Uploaded query photo" />
+            <div id="queryMeta" class="mono" style="font-size: 12px; color: var(--ink-secondary);"></div>
+          </div>
+          <div id="matchList"></div>
+        </div>
+      </section>
+
+      <!-- No Faces View -->
+      <section id="viewNoFaces" class="hidden">
+        <div id="noFacesGrid" class="photo-grid"></div>
+        <div id="noFacesEmpty" class="empty-state hidden">
+          <h3>No unmatched photos</h3>
+          <p>Photos without detected faces will appear here after scanning.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Photo preview">
+    <button id="lightboxClose" class="lightbox-close" type="button">Close</button>
+    <img id="lightboxImg" alt="Full photo preview" />
+    <div id="lightboxCap" class="lightbox-caption"></div>
+  </div>
+
+  <script>
+    const state = {
+      activeTab: "people",
+      selectedPersonId: null,
+      pollTimer: null,
+      people: [],
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showNotice(msg, kind = "") {
+      const el = $("notice");
+      el.textContent = msg;
+      el.className = "notice show" + (kind ? " " + kind : "");
+      if (kind === "ok") {
+        setTimeout(() => el.classList.remove("show"), 4000);
+      }
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        let detail = res.statusText;
+        try {
+          const err = await res.json();
+          detail = err.detail || err.title || detail;
+        } catch {}
+        throw new Error(detail);
+      }
+      return res.json();
+    }
+
+    function fmtIndex(n) {
+      return String(n).padStart(4, "0");
+    }
+
+    function openLightbox(url, caption) {
+      $("lightboxImg").src = url;
+      $("lightboxCap").textContent = caption;
+      $("lightbox").classList.add("open");
+    }
+
+    $("lightboxClose").addEventListener("click", () => $("lightbox").classList.remove("open"));
+    $("lightbox").addEventListener("click", (e) => {
+      if (e.target === $("lightbox")) $("lightbox").classList.remove("open");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") $("lightbox").classList.remove("open");
+    });
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      $("tabPeople").setAttribute("aria-selected", tab === "people");
+      $("tabIdentify").setAttribute("aria-selected", tab === "identify");
+      $("tabNoFaces").setAttribute("aria-selected", tab === "no-faces");
+      $("viewPeople").classList.toggle("hidden", tab !== "people");
+      $("viewIdentify").classList.toggle("hidden", tab !== "identify");
+      $("viewNoFaces").classList.toggle("hidden", tab !== "no-faces");
+      $("searchWrap").classList.toggle("hidden", tab !== "people");
+      if (tab === "people") loadPeople();
+      if (tab === "no-faces") loadNoFaces();
+    }
+
+    $("tabPeople").addEventListener("click", () => switchTab("people"));
+    $("tabIdentify").addEventListener("click", () => switchTab("identify"));
+    $("tabNoFaces").addEventListener("click", () => switchTab("no-faces"));
+
+    $("threshold").addEventListener("input", (e) => {
+      $("thresholdVal").textContent = Number(e.target.value).toFixed(2);
+    });
+
+    async function loadHealth() {
+      try {
+        const h = await api("/api/v1/health");
+        $("statPhotos").textContent = h.counts.photos;
+        $("statFaces").textContent = h.counts.faces;
+        $("statPeople").textContent = h.counts.people;
+        $("statNoFaces").textContent = h.counts.no_faces;
+        $("engineName").textContent = h.engine;
+        if (!$("sourceDir").value && h.settings.source_dir) $("sourceDir").value = h.settings.source_dir;
+        if (!$("outputDir").value && h.settings.output_dir) $("outputDir").value = h.settings.output_dir;
+        if (h.settings.sort_mode) $("sortMode").value = h.settings.sort_mode;
+        if (h.settings.threshold) {
+          $("threshold").value = h.settings.threshold;
+          $("thresholdVal").textContent = Number(h.settings.threshold).toFixed(2);
+        }
+      } catch (err) {
+        $("engineName").textContent = "offline";
+        showNotice("Could not reach backend: " + err.message, "error");
+      }
+    }
+
+    async function loadPeople() {
+      const q = $("searchInput").value.trim();
+      const params = new URLSearchParams({ limit: "200" });
+      if (q) params.set("search", q);
+      try {
+        const res = await api("/api/v1/people?" + params.toString());
+        state.people = res.data;
+        const grid = $("peopleGrid");
+        grid.innerHTML = "";
+        $("peopleEmpty").classList.toggle("hidden", res.data.length > 0);
+        for (const p of res.data) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "person-card";
+          btn.innerHTML = `
+            <div class="face-frame">
+              ${p.cover_url ? `<img src="${p.cover_url}" alt="Face ${fmtIndex(p.person_index)}" loading="lazy" />` : ""}
+              <span class="index-tag">#${fmtIndex(p.person_index)}</span>
+            </div>
+            <div class="person-meta">
+              <div class="person-name"></div>
+              <div class="person-sub">${p.photo_count} ${p.photo_count === 1 ? "photo" : "photos"}</div>
+            </div>
+          `;
+          btn.querySelector(".person-name").textContent = p.label || "Unknown person";
+          btn.addEventListener("click", () => openPerson(p.id));
+          grid.appendChild(btn);
+        }
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    }
+
+    async function openPerson(personId) {
+      try {
+        const p = await api(`/api/v1/people/${personId}`);
+        state.selectedPersonId = p.id;
+        $("peopleListView").classList.add("hidden");
+        $("personDetailView").classList.remove("hidden");
+        $("detailAvatar").src = p.cover_url || "";
+        $("detailTitle").textContent = `#${fmtIndex(p.person_index)}  ${p.label || "Unknown person"}`;
+        $("detailFolder").textContent = p.folder_path || p.folder_name;
+        $("renameInput").value = p.label || "";
+
+        const grid = $("detailPhotos");
+        grid.innerHTML = "";
+        for (const ph of p.photos) {
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "photo-tile";
+          const simText = ph.similarity != null ? `${Math.round(ph.similarity * 100)}%` : "";
+          tile.innerHTML = `
+            <img src="${ph.url}" alt="" loading="lazy" />
+            <div class="photo-cap"><span></span><span class="mono">${simText}</span></div>
+          `;
+          tile.querySelector(".photo-cap span").textContent = ph.filename;
+          tile.addEventListener("click", () => openLightbox(ph.url, ph.path));
+          grid.appendChild(tile);
+        }
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    }
+
+    $("backToPeople").addEventListener("click", () => {
+      state.selectedPersonId = null;
+      $("personDetailView").classList.add("hidden");
+      $("peopleListView").classList.remove("hidden");
+      loadPeople();
+    });
+
+    $("renameForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.selectedPersonId) return;
+      try {
+        const updated = await api(`/api/v1/people/${state.selectedPersonId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label: $("renameInput").value }),
+        });
+        showNotice(`Saved as ${updated.folder_name}`, "ok");
+        openPerson(state.selectedPersonId);
+        loadHealth();
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    });
+
+    $("searchInput").addEventListener("input", () => {
+      if (state.activeTab === "people") loadPeople();
+    });
+
+    async function loadNoFaces() {
+      try {
+        const res = await api("/api/v1/photos/no-face");
+        const grid = $("noFacesGrid");
+        grid.innerHTML = "";
+        $("noFacesEmpty").classList.toggle("hidden", res.data.length > 0);
+        for (const ph of res.data) {
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className = "photo-tile";
+          tile.innerHTML = `<img src="${ph.url}" alt="" loading="lazy" /><div class="photo-cap"><span></span></div>`;
+          tile.querySelector(".photo-cap span").textContent = ph.filename;
+          tile.addEventListener("click", () => openLightbox(ph.url, ph.path));
+          grid.appendChild(tile);
+        }
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    }
+
+    function pollScan(jobId) {
+      $("scanProgress").classList.remove("hidden");
+      $("scanBtn").disabled = true;
+      clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(async () => {
+        try {
+          const job = await api(`/api/v1/scans/${jobId}`);
+          const total = Math.max(1, job.total_files || 1);
+          const pct = Math.min(100, Math.round((job.processed_files / total) * 100));
+          $("scanCount").textContent = `${job.processed_files}/${job.total_files}`;
+          $("scanFill").style.width = `${pct}%`;
+          if (job.status === "succeeded") {
+            clearInterval(state.pollTimer);
+            $("scanBtn").disabled = false;
+            $("scanLabel").textContent = "Scan complete";
+            showNotice(`Indexed ${job.processed_files} photos and found ${job.faces_found} faces`, "ok");
+            await loadHealth();
+            await loadPeople();
+          } else if (job.status === "failed") {
+            clearInterval(state.pollTimer);
+            $("scanBtn").disabled = false;
+            $("scanLabel").textContent = "Scan failed";
+            showNotice(job.error || "Scan failed", "error");
+          }
+        } catch (err) {
+          clearInterval(state.pollTimer);
+          $("scanBtn").disabled = false;
+          showNotice(err.message, "error");
+        }
+      }, 900);
+    }
+
+    $("scanBtn").addEventListener("click", async () => {
+      const source_dir = $("sourceDir").value.trim();
+      const output_dir = $("outputDir").value.trim() || null;
+      if (!source_dir) return showNotice("Enter a photos folder path first.", "error");
+      try {
+        $("scanLabel").textContent = "Scanning photos";
+        const job = await api("/api/v1/scans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_dir,
+            output_dir,
+            threshold: Number($("threshold").value),
+            mode: $("sortMode").value,
+          }),
+        });
+        pollScan(job.id);
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    });
+
+    $("reclusterBtn").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/v1/cluster", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ threshold: Number($("threshold").value) }),
+        });
+        showNotice(`Grouped ${res.faces_clustered} faces into ${res.people_count} people`, "ok");
+        await loadHealth();
+        await loadPeople();
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    });
+
+    $("exportBtn").addEventListener("click", async () => {
+      const output_dir = $("outputDir").value.trim();
+      if (!output_dir) return showNotice("Enter a sorted output folder path first.", "error");
+      try {
+        const res = await api("/api/v1/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ output_dir, mode: $("sortMode").value }),
+        });
+        showNotice(`Exported ${res.folders_written} folders (${res.files_placed} files) to ${res.output_dir}`, "ok");
+        await loadHealth();
+      } catch (err) {
+        showNotice(err.message, "error");
+      }
+    });
+
+    // Identify Upload Flow
+    async function runIdentify(file) {
+      if (!file) return;
+      const previewUrl = URL.createObjectURL(file);
+      $("queryPreviewImg").src = previewUrl;
+      $("queryMeta").textContent = "Analyzing face...";
+      $("matchList").innerHTML = "";
+      $("identifyResults").classList.remove("hidden");
+
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const res = await api("/api/v1/identify?min_similarity=0.35&top_k=5", {
+          method: "POST",
+          body: form,
+        });
+        $("queryMeta").textContent = `${res.faces_detected} ${res.faces_detected === 1 ? "face" : "faces"} detected`;
+        const list = $("matchList");
+        if (!res.matches.length) {
+          list.innerHTML = `<div class="empty-state"><h3>No matching person found</h3><p>Try a clearer front-facing photo or lower the match threshold after scanning.</p></div>`;
+          return;
+        }
+        for (const m of res.matches) {
+          const card = document.createElement("div");
+          card.className = "match-card";
+          card.innerHTML = `
+            <div class="match-head">
+              <div class="match-person">
+                ${m.cover_url ? `<img src="${m.cover_url}" alt="" style="width:44px;height:44px;border-radius:6px;object-fit:cover;border:1px solid var(--line);" />` : ""}
+                <div>
+                  <div style="font-weight:600;">#${fmtIndex(m.person_index)}  <span class="m-name"></span></div>
+                  <div class="mono" style="font-size:12px;color:var(--ink-muted);">${m.folder_name} · ${m.photo_count} photos</div>
+                </div>
+              </div>
+              <div class="match-score">${m.confidence_pct}% match</div>
+            </div>
+            <div class="photo-grid"></div>
+          `;
+          card.querySelector(".m-name").textContent = m.label || "Unknown person";
+          const pgrid = card.querySelector(".photo-grid");
+          for (const ph of m.photos) {
+            const tile = document.createElement("button");
+            tile.type = "button";
+            tile.className = "photo-tile";
+            tile.innerHTML = `<img src="${ph.url}" alt="" loading="lazy" /><div class="photo-cap"><span></span></div>`;
+            tile.querySelector(".photo-cap span").textContent = ph.filename;
+            tile.addEventListener("click", () => openLightbox(ph.url, ph.path));
+            pgrid.appendChild(tile);
+          }
+          list.appendChild(card);
+        }
+      } catch (err) {
+        $("queryMeta").textContent = "Analysis failed";
+        showNotice(err.message, "error");
+      }
+    }
+
+    $("queryFile").addEventListener("change", (e) => runIdentify(e.target.files[0]));
+    const dz = $("dropzone");
+    ["dragenter", "dragover"].forEach((evt) =>
+      dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.add("drag"); })
+    );
+    ["dragleave", "drop"].forEach((evt) =>
+      dz.addEventListener(evt, (e) => { e.preventDefault(); dz.classList.remove("drag"); })
+    );
+    dz.addEventListener("drop", (e) => runIdentify(e.dataTransfer.files[0]));
+
+    loadHealth();
+    loadPeople();
+  </script>
+</body>
+</html>
